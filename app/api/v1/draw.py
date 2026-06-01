@@ -12,15 +12,8 @@ from app.schemas.draw import (
 )
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.models.draw import Draw, DrawStatus, DrawType, Participant, Language
+from app.utils.link_generator import generate_invite_code
 from app.utils.draw_date import normalize_and_validate_draw_date
-from app.utils.link_generator import build_invite_link
-from app.services.draw_service import DrawService
-from app.core.exceptions import (
-    InviteCodeGenerationError,
-    DrawServiceException,
-    ParticipantConstraintError,
-    DatabaseConstraintError
-)
 
 logger = logging.getLogger(__name__)
 
@@ -120,65 +113,51 @@ async def create_dynamic_draw(
     - HTTPException: If there's an error during draw creation
     """
     try:
-        organizer = draw_data.participants[0]
-        service = DrawService(db)
+        invite_code = generate_invite_code(db)
         
-        new_draw = service.create_dynamic_draw(
+        new_draw = Draw(
             creator_id=current_user.id,
+            draw_type=DrawType.DYNAMIC.value,
+            status=DrawStatus.ACTIVE.value,
             require_address=draw_data.address_required,
             require_phone=draw_data.phone_number_required,
-            language=draw_data.language,
             draw_date=draw_data.draw_date,
-            organizer_first_name=organizer.first_name,
-            organizer_last_name=organizer.last_name,
-            organizer_email=organizer.email,
-            organizer_address=organizer.address,
-            organizer_phone=organizer.phone
+            invite_code=invite_code,
+            language=draw_data.language
         )
+        db.add(new_draw)
+        db.flush()
         
-        persisted_code = new_draw.invite_code
+        organizer = draw_data.participants[0]
+        organizer_participant = Participant(
+            draw_id=new_draw.id,
+            first_name=organizer.first_name,
+            last_name=organizer.last_name,
+            email=organizer.email,
+            address=organizer.address,
+            phone=organizer.phone
+        )
+        db.add(organizer_participant)
+        db.commit()
+        
+        logger.info(
+            f"Dynamic draw created: draw_id={new_draw.id}, "
+            f"creator_id={current_user.id}, invite_code={invite_code}"
+        )
         
         return DynamicDrawResponse(
             success=True,
             message="Draw created successfully. Share the invite code with participants.",
             draw_id=new_draw.id,
-            invite_code=persisted_code,
-            invite_link=build_invite_link(persisted_code)
-        )
-        
-    except InviteCodeGenerationError as e:
-        logger.error(f"Invite code generation failed: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Unable to create draw at this time. Please try again later."
-        )
-        
-    except ParticipantConstraintError as e:
-        logger.error(f"Participant constraint error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Participant email or information conflicts with existing records. Please check and try again."
-        )
-        
-    except DatabaseConstraintError as e:
-        logger.error(f"Database constraint error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Unable to create draw due to conflicting data. Please check your input and try again."
-        )
-        
-    except DrawServiceException as e:
-        logger.error(f"Draw service error: {str(e)}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error while creating draw. Please try again."
+            invite_code=invite_code
         )
         
     except Exception as e:
-        logger.error(f"Unexpected error while creating dynamic draw: {str(e)}", exc_info=True)
+        db.rollback()
+        logger.error(f"Error while creating dynamic draw: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Error while creating draw. Please try again."
+            detail=f"Error while creating draw: {str(e)}"
         )
 
 

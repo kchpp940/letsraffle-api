@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.models import get_db, User
 from app.schemas import UserCreate, UserLogin, TokenResponse, RefreshTokenRequest, ForgotPasswordRequest, ResetPasswordRequest
-from app.core.security import create_access_token, create_refresh_token, decode_refresh_token, decode_access_token
+from app.core.security import create_access_token, create_refresh_token, create_reset_token, decode_refresh_token, decode_reset_token
 from app.tasks.email_tasks import send_password_reset_email_task
 from datetime import timedelta
 
@@ -45,7 +45,7 @@ async def register(user_data: UserCreate, db: Session = Depends(get_db)):
     db.refresh(new_user)
 
     access_token = create_access_token(data={"sub": new_user.email})
-    refresh_token = create_refresh_token(data={"sub": new_user.email})
+    refresh_token = create_refresh_token(data={"sub": new_user.email, "pwd_v": new_user.password_version})
 
     return {
         "access_token": access_token,
@@ -78,7 +78,7 @@ async def login(user_data: UserLogin, db: Session = Depends(get_db)):
         )
 
     access_token = create_access_token(data={"sub": user.email})
-    refresh_token = create_refresh_token(data={"sub": user.email})
+    refresh_token = create_refresh_token(data={"sub": user.email, "pwd_v": user.password_version})
 
     return {
         "access_token": access_token,
@@ -103,7 +103,6 @@ async def refresh_token(
     Returns:
         New access token, refresh token and user data
     """
-    # Decode refresh token
     payload = decode_refresh_token(token_data.refresh_token)
     
     if not payload:
@@ -122,7 +121,6 @@ async def refresh_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    # Get user from email in token
     user = db.query(User).filter(User.email == email).first()
     
     if not user:
@@ -130,10 +128,17 @@ async def refresh_token(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
+
+    token_pwd_version = payload.get("pwd_v")
+    if token_pwd_version is None or token_pwd_version != user.password_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid refresh token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     
-    # Generate new tokens (refresh token is validated by JWT signature, no DB check needed)
     access_token = create_access_token(data={"sub": user.email})
-    refresh_token = create_refresh_token(data={"sub": user.email})
+    refresh_token = create_refresh_token(data={"sub": user.email, "pwd_v": user.password_version})
     
     return {
         "access_token": access_token,
@@ -160,8 +165,8 @@ async def forgot_password(
     if not user:
         return {"message": "If email exists, password reset instructions have been sent."}
     
-    reset_token = create_access_token(
-        data={"sub": user.email, "type": "reset"},
+    reset_token = create_reset_token(
+        data={"sub": user.email, "pwd_v": user.password_version},
         expires_delta=timedelta(hours=1)
     )
     
@@ -182,12 +187,12 @@ async def reset_password(
         request: Reset password request with token and new password
         db: Database session
     """
-    payload = decode_access_token(request.token)
-    
-    if not payload or payload.get("type") != "reset":
+    payload = decode_reset_token(request.token)
+
+    if not payload:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired token"
+            detail="Invalid or expired reset token"
         )
     
     email = payload.get("sub")
@@ -203,8 +208,16 @@ async def reset_password(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
+
+    token_pwd_version = payload.get("pwd_v")
+    if token_pwd_version is None or token_pwd_version != user.password_version:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired reset token"
+        )
         
     user.password = User.hash_password(request.new_password)
+    user.password_version = (user.password_version or 0) + 1
     db.commit()
     
     return {"message": "Password has been reset successfully"}

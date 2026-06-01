@@ -34,12 +34,7 @@ class TestDynamicDrawCreate:
         data = response.json()
         assert data["success"] is True
         assert "inviteCode" in data
-        assert "inviteLink" in data
         assert "drawId" in data
-        
-        # Verify inviteLink contains inviteCode
-        assert data["inviteCode"] in data["inviteLink"]
-        assert data["inviteLink"].endswith(f"/join/{data['inviteCode']}")
         
         # Verify in database
         draw = test_db.query(Draw).filter(Draw.id == data["drawId"]).first()
@@ -86,9 +81,6 @@ class TestDynamicDrawCreate:
         assert response.status_code == 201
         data = response.json()
         assert data["success"] is True
-        assert "inviteCode" in data
-        assert "inviteLink" in data
-        assert data["inviteCode"] in data["inviteLink"]
     
     def test_create_dynamic_draw_exact_hour_validation(self, client, auth_headers):
         """Test that drawDate must be at exact hour"""
@@ -258,125 +250,4 @@ class TestDynamicDrawCreate:
         
         assert response.status_code == 422
         assert "language must be either 'TR' or 'EN'" in str(response.json())
-
-
-@pytest.mark.dynamic_draw
-class TestDynamicDrawErrorHandling:
-    """Test that different constraint errors return appropriate HTTP status codes"""
-    
-    def test_participant_constraint_error_returns_409(self, client, auth_headers, test_db):
-        """Test that participant constraint violation returns 409 Conflict"""
-        from unittest.mock import patch
-        from app.core.exceptions import ParticipantConstraintError
-        
-        with patch('app.api.v1.draw.DrawService.create_dynamic_draw') as mock_create:
-            mock_create.side_effect = ParticipantConstraintError(
-                "Participant information conflicts with existing records"
-            )
-            
-            response = client.post(
-                "/api/v1/draws/dynamic",
-                headers=auth_headers,
-                json={
-                    "addressRequired": False,
-                    "phoneNumberRequired": False,
-                    "participants": [{
-                        "firstName": "Test",
-                        "lastName": "User",
-                        "email": "duplicate@example.com"
-                    }]
-                }
-            )
-            
-            assert response.status_code == 409
-            data = response.json()
-            assert "detail" in data
-            assert "Participant email or information conflicts" in data["detail"]
-    
-    def test_database_constraint_error_returns_409(self, client, auth_headers, test_db):
-        """Test that unknown database constraint violation returns 409 Conflict"""
-        from unittest.mock import patch
-        from app.core.exceptions import DatabaseConstraintError
-        
-        with patch('app.api.v1.draw.DrawService.create_dynamic_draw') as mock_create:
-            mock_create.side_effect = DatabaseConstraintError(
-                "Database operation failed due to constraint violation"
-            )
-            
-            response = client.post(
-                "/api/v1/draws/dynamic",
-                headers=auth_headers,
-                json={
-                    "addressRequired": False,
-                    "phoneNumberRequired": False,
-                    "participants": [{
-                        "firstName": "Test",
-                        "lastName": "User",
-                        "email": "test@example.com"
-                    }]
-                }
-            )
-            
-            assert response.status_code == 409
-            data = response.json()
-            assert "detail" in data
-            assert "conflicting data" in data["detail"]
-    
-    def test_invite_code_generation_error_returns_503(self, client, auth_headers, test_db):
-        """Test that invite code generation failure returns 503 Service Unavailable"""
-        from unittest.mock import patch
-        from app.core.exceptions import InviteCodeGenerationError
-        
-        with patch('app.api.v1.draw.DrawService.create_dynamic_draw') as mock_create:
-            mock_create.side_effect = InviteCodeGenerationError(
-                "Failed to generate unique invite code"
-            )
-            
-            response = client.post(
-                "/api/v1/draws/dynamic",
-                headers=auth_headers,
-                json={
-                    "addressRequired": False,
-                    "phoneNumberRequired": False,
-                    "participants": [{
-                        "firstName": "Test",
-                        "lastName": "User",
-                        "email": "test@example.com"
-                    }]
-                }
-            )
-            
-            assert response.status_code == 503
-            data = response.json()
-            assert "detail" in data
-            assert "Please try again later" in data["detail"]
-    
-    def test_generic_service_error_returns_500(self, client, auth_headers, test_db):
-        """Test that generic service errors return 500 Internal Server Error"""
-        from unittest.mock import patch
-        from app.core.exceptions import DrawServiceException
-        
-        with patch('app.api.v1.draw.DrawService.create_dynamic_draw') as mock_create:
-            mock_create.side_effect = DrawServiceException(
-                "Some internal service error"
-            )
-            
-            response = client.post(
-                "/api/v1/draws/dynamic",
-                headers=auth_headers,
-                json={
-                    "addressRequired": False,
-                    "phoneNumberRequired": False,
-                    "participants": [{
-                        "firstName": "Test",
-                        "lastName": "User",
-                        "email": "test@example.com"
-                    }]
-                }
-            )
-            
-            assert response.status_code == 500
-            data = response.json()
-            assert "detail" in data
-            assert "Error while creating draw" in data["detail"]
 

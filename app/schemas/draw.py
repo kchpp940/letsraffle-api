@@ -142,7 +142,6 @@ class DynamicDrawResponse(BaseModel):
     message: str
     draw_id: int = Field(..., alias="drawId")
     invite_code: str = Field(..., alias="inviteCode")
-    invite_link: str = Field(..., alias="inviteLink")
 
 
 class ParticipantJoinRequest(BaseModel):

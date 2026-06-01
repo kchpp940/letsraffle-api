@@ -67,9 +67,9 @@ def mock_celery_tasks(monkeypatch):
     def mock_delay(*args, **kwargs):
         return None
     
-    # Mock the process_draw task
+    # Mock the process_manual_draw_task
     monkeypatch.setattr(
-        'app.tasks.draw.process_draw.delay',
+        'app.tasks.draw.execute_scheduled_draw_task.delay',
         mock_delay
     )
 

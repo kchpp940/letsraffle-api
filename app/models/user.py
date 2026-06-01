@@ -19,6 +19,7 @@ class User(BaseModel):
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String(255), unique=True, index=True, nullable=False)
     password = Column(String(255), nullable=False)
+    password_version = Column(Integer, default=0, nullable=False)
     
     def __repr__(self):
         return f"<User(id={self.id}, email={self.email})>"
