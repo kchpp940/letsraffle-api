@@ -17,3 +17,10 @@ class DrawNotFoundError(DrawServiceException):
     """Raised when a draw is not found"""
     pass
 
+
+class DuplicateEmailError(DrawServiceException):
+    """Raised when duplicate emails are found in participants"""
+    def __init__(self, email: str):
+        self.email = email
+        super().__init__(f"Duplicate email found: {email}")
+

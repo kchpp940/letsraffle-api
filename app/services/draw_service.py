@@ -15,8 +15,10 @@ from app.core.exceptions import (
     DrawServiceException,
     InsufficientParticipantsError,
     DrawAlreadyCompletedError,
-    DrawNotFoundError
+    DrawNotFoundError,
+    DuplicateEmailError
 )
+from app.utils.email_utils import normalize_email
 
 
 logger = logging.getLogger(__name__)
@@ -51,11 +53,13 @@ class DrawService:
             DrawNotFoundError: If draw is not found
             InsufficientParticipantsError: If less than 3 participants
             DrawAlreadyCompletedError: If draw is already completed
+            DuplicateEmailError: If duplicate emails are found
         """
         draw = self._get_draw(draw_id)
         self._validate_draw_status(draw)
         participants = self._get_participants(draw_id)
         self._validate_participant_count(participants, draw_id)
+        self._validate_no_duplicate_emails(participants, draw_id)
         matches = self._generate_matches(participants)
         draw_results = self._create_draw_results(draw_id, matches)
         self._update_draw_status(draw, DrawStatus.COMPLETED)
@@ -90,6 +94,65 @@ class DrawService:
             raise InsufficientParticipantsError(
                 f"Draw requires at least 3 participants, got {len(participants)}"
             )
+    
+    def _validate_no_duplicate_emails(self, participants: List[Participant], draw_id: int) -> None:
+        seen_emails = set()
+        for participant in participants:
+            normalized = participant.normalized_email or normalize_email(participant.email)
+            if normalized in seen_emails:
+                logger.error(
+                    f"Duplicate email found: draw_id={draw_id}, "
+                    f"email={participant.email}, normalized={normalized}"
+                )
+                raise DuplicateEmailError(participant.email)
+            seen_emails.add(normalized)
+    
+    def validate_participant_emails(self, emails: List[str]) -> None:
+        """
+        Validate that a list of participant emails has no duplicates.
+        
+        Args:
+            emails: List of email addresses to validate
+            
+        Raises:
+            DuplicateEmailError: If duplicate emails are found
+        """
+        seen_emails = set()
+        for email in emails:
+            normalized_email = normalize_email(email)
+            if normalized_email in seen_emails:
+                logger.error(f"Duplicate email found in participant list: {email}")
+                raise DuplicateEmailError(email)
+            seen_emails.add(normalized_email)
+    
+    def check_email_not_in_draw(self, draw_id: int, email: str) -> None:
+        """
+        Check that an email is not already registered in a draw.
+        Uses the normalized_email column for efficient database-level lookup.
+        
+        Args:
+            draw_id: ID of the draw to check
+            email: Email address to check
+            
+        Raises:
+            DuplicateEmailError: If the email is already registered
+        """
+        normalized_email = normalize_email(email)
+        existing = (
+            self.db.query(Participant)
+            .filter(
+                Participant.draw_id == draw_id,
+                Participant.normalized_email == normalized_email
+            )
+            .first()
+        )
+        
+        if existing:
+            logger.error(
+                f"Duplicate email found: draw_id={draw_id}, "
+                f"email={email}, normalized={normalized_email}"
+            )
+            raise DuplicateEmailError(email)
     
     def _generate_matches(self, participants: List[Participant]) -> List[Dict[str, int]]:
         """Generate matches using derangement algorithm (no self-assignments)"""

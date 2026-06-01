@@ -2,6 +2,7 @@ import logging
 from typing import Optional, List
 from app.models import get_db, User
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from app.api.deps import get_current_user_optional, get_current_user
 from app.schemas.draw import (
     ManualDrawCreate, ManualDrawResponse,
@@ -14,10 +15,37 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.models.draw import Draw, DrawStatus, DrawType, Participant, Language
 from app.utils.link_generator import generate_invite_code
 from app.utils.draw_date import normalize_and_validate_draw_date
+from app.utils.email_utils import normalize_email
+from app.services.draw_service import DrawService
+from app.core.exceptions import DuplicateEmailError
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _handle_duplicate_email_error(e: DuplicateEmailError) -> HTTPException:
+    """Convert DuplicateEmailError to consistent HTTPException"""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"This email is already registered for this draw: {e.email}"
+    )
+
+
+def _handle_integrity_error(e: IntegrityError, email: str) -> HTTPException:
+    """Convert IntegrityError (unique constraint violation) to consistent HTTPException"""
+    error_msg = str(e.orig).lower() if e.orig else str(e).lower()
+    if "uq_draw_normalized_email" in error_msg or (
+        "unique constraint" in error_msg and "normalized_email" in error_msg
+    ):
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This email is already registered for this draw: {normalize_email(email)}"
+        )
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=f"Database integrity error: {str(e)}"
+    )
 
 
 @router.post("/draws/manual", response_model=ManualDrawResponse, status_code=status.HTTP_201_CREATED)
@@ -41,6 +69,9 @@ async def create_manual_draw(
     - HTTPException: If there is an error during draw creation or processing.
     """
     try:
+        draw_service = DrawService(db)
+        draw_service.validate_participant_emails([p.email for p in draw_data.participants])
+
         new_draw = Draw(
             creator_id=current_user.id if current_user else None,
             draw_type=DrawType.MANUAL.value,
@@ -59,6 +90,7 @@ async def create_manual_draw(
                 first_name=p.first_name,
                 last_name=p.last_name,
                 email=p.email,
+                normalized_email=normalize_email(p.email),
                 address=p.address,
                 phone=p.phone
             )
@@ -78,6 +110,14 @@ async def create_manual_draw(
             draw_id=new_draw.id
         )
 
+    except DuplicateEmailError as e:
+        db.rollback()
+        logger.warning(f"Duplicate email in manual draw creation: {e.email}")
+        raise _handle_duplicate_email_error(e)
+    except IntegrityError as e:
+        db.rollback()
+        logger.warning(f"Integrity error in manual draw creation: {str(e)}")
+        raise _handle_integrity_error(e, "")
     except Exception as e:
         db.rollback()
         logger.error(f"Error while creating draw {str(e)}")
@@ -134,6 +174,7 @@ async def create_dynamic_draw(
             first_name=organizer.first_name,
             last_name=organizer.last_name,
             email=organizer.email,
+            normalized_email=normalize_email(organizer.email),
             address=organizer.address,
             phone=organizer.phone
         )
@@ -152,6 +193,10 @@ async def create_dynamic_draw(
             invite_code=invite_code
         )
         
+    except IntegrityError as e:
+        db.rollback()
+        logger.warning(f"Integrity error in dynamic draw creation: {str(e)}")
+        raise _handle_integrity_error(e, draw_data.participants[0].email if draw_data.participants else "")
     except Exception as e:
         db.rollback()
         logger.error(f"Error while creating dynamic draw: {str(e)}")
@@ -249,18 +294,6 @@ async def join_draw(
             detail=f"Draw is not active. Current status: {draw.status}"
         )
     
-    # Check email uniqueness in this draw
-    existing_participant = db.query(Participant).filter(
-        Participant.draw_id == draw.id,
-        Participant.email == participant_data.email
-    ).first()
-    
-    if existing_participant:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="This email is already registered for this draw"
-        )
-    
     # Validate required fields
     if draw.require_address:
         if not participant_data.address or not participant_data.address.strip():
@@ -277,11 +310,16 @@ async def join_draw(
             )
     
     try:
+        # Check email uniqueness using unified service method
+        draw_service = DrawService(db)
+        draw_service.check_email_not_in_draw(draw.id, participant_data.email)
+
         new_participant = Participant(
             draw_id=draw.id,
             first_name=participant_data.first_name,
             last_name=participant_data.last_name,
             email=participant_data.email,
+            normalized_email=normalize_email(participant_data.email),
             address=participant_data.address,
             phone=participant_data.phone
         )
@@ -300,7 +338,15 @@ async def join_draw(
             "participantId": new_participant.id,
             "drawId": draw.id
         }
-        
+
+    except DuplicateEmailError as e:
+        db.rollback()
+        logger.warning(f"Duplicate email in join draw: draw_id={draw.id}, email={e.email}")
+        raise _handle_duplicate_email_error(e)
+    except IntegrityError as e:
+        db.rollback()
+        logger.warning(f"Integrity error in join draw: draw_id={draw.id}, email={participant_data.email}")
+        raise _handle_integrity_error(e, participant_data.email)
     except Exception as e:
         db.rollback()
         logger.error(f"Error while joining draw: {str(e)}")

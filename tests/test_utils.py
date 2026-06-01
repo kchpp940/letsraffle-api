@@ -4,6 +4,7 @@ Utility function tests
 
 import pytest
 from app.utils.link_generator import generate_invite_code
+from app.utils.email_utils import normalize_email, is_duplicate_email, deduplicate_emails_by_key
 from app.models.draw import Draw, DrawType, DrawStatus
 
 
@@ -88,4 +89,80 @@ class TestInviteCodeGenerator:
             # At least adjective or noun should be from our lists
             assert parts[0] in christmas_adjectives
             assert parts[1] in christmas_nouns
+
+
+@pytest.mark.utils
+class TestEmailNormalization:
+    """Test email normalization utility functions"""
+    
+    def test_normalize_email_lowercase(self):
+        """Test that emails are converted to lowercase"""
+        assert normalize_email("User@Example.COM") == "user@example.com"
+        assert normalize_email("JOHN.DOE@GMAIL.COM") == "john.doe@gmail.com"
+    
+    def test_normalize_email_strip_whitespace(self):
+        """Test that leading/trailing whitespace is removed"""
+        assert normalize_email("  user@example.com  ") == "user@example.com"
+        assert normalize_email("\tjohn@doe.com\n") == "john@doe.com"
+    
+    def test_normalize_email_combined(self):
+        """Test both lowercase conversion and whitespace removal"""
+        assert normalize_email("  User.Name@Example.COM  ") == "user.name@example.com"
+    
+    def test_normalize_email_empty(self):
+        """Test handling of empty email"""
+        assert normalize_email("") == ""
+        assert normalize_email(None) == ""
+    
+    def test_is_duplicate_email_case_insensitive(self):
+        """Test duplicate detection is case-insensitive"""
+        email_list = ["user@example.com", "john@doe.com"]
+        assert is_duplicate_email(email_list, "USER@EXAMPLE.COM") is True
+        assert is_duplicate_email(email_list, "JOHN@DOE.COM") is True
+        assert is_duplicate_email(email_list, "new@example.com") is False
+    
+    def test_is_duplicate_email_whitespace_insensitive(self):
+        """Test duplicate detection ignores whitespace"""
+        email_list = ["user@example.com"]
+        assert is_duplicate_email(email_list, "  user@example.com  ") is True
+        assert is_duplicate_email(email_list, "  USER@EXAMPLE.COM  ") is True
+    
+    def test_deduplicate_emails_by_key_case_insensitive(self):
+        """Test deduplication with case differences"""
+        items = [
+            {"email": "User@Example.com", "name": "User1"},
+            {"email": "user@example.com", "name": "User2"},
+            {"email": "john@doe.com", "name": "John"}
+        ]
+        result = deduplicate_emails_by_key(items)
+        assert len(result) == 2
+        assert result[0]["name"] == "User1"
+        assert result[1]["name"] == "John"
+    
+    def test_deduplicate_emails_by_key_whitespace_insensitive(self):
+        """Test deduplication with whitespace differences"""
+        items = [
+            {"email": "user@example.com", "name": "User1"},
+            {"email": "  user@example.com  ", "name": "User2"},
+            {"email": "john@doe.com", "name": "John"}
+        ]
+        result = deduplicate_emails_by_key(items)
+        assert len(result) == 2
+        assert result[0]["name"] == "User1"
+    
+    def test_deduplicate_emails_by_key_with_objects(self):
+        """Test deduplication works with objects having email attribute"""
+        class MockParticipant:
+            def __init__(self, email, name):
+                self.email = email
+                self.name = name
+        
+        items = [
+            MockParticipant("User@Example.com", "User1"),
+            MockParticipant("user@example.com", "User2"),
+            MockParticipant("john@doe.com", "John")
+        ]
+        result = deduplicate_emails_by_key(items)
+        assert len(result) == 2
+        assert result[0].name == "User1"
 

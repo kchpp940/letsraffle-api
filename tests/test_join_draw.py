@@ -137,6 +137,135 @@ class TestJoinDraw:
         
         assert response2.status_code == 409
         assert "already registered" in response2.json()["detail"].lower()
+        assert "duplicate@example.com" in response2.json()["detail"]
+    
+    def test_join_draw_case_insensitive_duplicate_email(self, client, auth_headers):
+        """Test that email duplicate check is case-insensitive"""
+        # Create draw
+        create_response = client.post(
+            "/api/v1/draws/dynamic",
+            headers=auth_headers,
+            json={
+                "addressRequired": False,
+                "phoneNumberRequired": False,
+                "participants": [{
+                    "firstName": "Org",
+                    "lastName": "Test",
+                    "email": "org@test.com"
+                }]
+            }
+        )
+        
+        invite_code = create_response.json()["inviteCode"]
+        
+        # First join with lowercase email
+        response1 = client.post(
+            f"/api/v1/draws/join/{invite_code}",
+            json={
+                "firstName": "Participant",
+                "lastName": "One",
+                "email": "user@example.com"
+            }
+        )
+        assert response1.status_code == 201
+        
+        # Try to join again with uppercase email (should be detected as duplicate)
+        response2 = client.post(
+            f"/api/v1/draws/join/{invite_code}",
+            json={
+                "firstName": "Another",
+                "lastName": "Name",
+                "email": "USER@EXAMPLE.COM"
+            }
+        )
+        
+        assert response2.status_code == 409
+        assert "already registered" in response2.json()["detail"].lower()
+        assert "user@example.com" in response2.json()["detail"]
+    
+    def test_join_draw_whitespace_insensitive_duplicate_email(self, client, auth_headers):
+        """Test that email duplicate check ignores leading/trailing whitespace"""
+        # Create draw
+        create_response = client.post(
+            "/api/v1/draws/dynamic",
+            headers=auth_headers,
+            json={
+                "addressRequired": False,
+                "phoneNumberRequired": False,
+                "participants": [{
+                    "firstName": "Org",
+                    "lastName": "Test",
+                    "email": "org@test.com"
+                }]
+            }
+        )
+        
+        invite_code = create_response.json()["inviteCode"]
+        
+        # First join with trimmed email
+        response1 = client.post(
+            f"/api/v1/draws/join/{invite_code}",
+            json={
+                "firstName": "Participant",
+                "lastName": "One",
+                "email": "user@example.com"
+            }
+        )
+        assert response1.status_code == 201
+        
+        # Try to join again with extra whitespace (should be detected as duplicate)
+        response2 = client.post(
+            f"/api/v1/draws/join/{invite_code}",
+            json={
+                "firstName": "Another",
+                "lastName": "Name",
+                "email": "  user@example.com  "
+            }
+        )
+        
+        assert response2.status_code == 409
+        assert "already registered" in response2.json()["detail"].lower()
+        assert "user@example.com" in response2.json()["detail"]
+    
+    def test_join_draw_email_normalized_stored(self, client, auth_headers, test_db):
+        """Test that emails are normalized when stored in database"""
+        # Create draw
+        create_response = client.post(
+            "/api/v1/draws/dynamic",
+            headers=auth_headers,
+            json={
+                "addressRequired": False,
+                "phoneNumberRequired": False,
+                "participants": [{
+                    "firstName": "Org",
+                    "lastName": "Test",
+                    "email": "  Org@Test.COM  "  # With whitespace and mixed case
+                }]
+            }
+        )
+        
+        invite_code = create_response.json()["inviteCode"]
+        draw_id = create_response.json()["drawId"]
+        
+        # Join with normalized email
+        client.post(
+            f"/api/v1/draws/join/{invite_code}",
+            json={
+                "firstName": "Participant",
+                "lastName": "One",
+                "email": "  Participant@Example.COM  "
+            }
+        )
+        
+        # Check database for normalized emails
+        draw = test_db.query(Draw).filter(Draw.id == draw_id).first()
+        emails = [p.email for p in draw.participants]
+        
+        # Verify emails are normalized (lowercase, no whitespace)
+        assert "org@test.com" in emails
+        assert "participant@example.com" in emails
+        for email in emails:
+            assert email == email.strip().lower()
     
     def test_join_draw_address_required(self, client, auth_headers):
         """Test that address is required when draw requires it"""
