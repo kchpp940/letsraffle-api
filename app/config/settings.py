@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     # Sentry Configuration (Optional - only DSN from .env)
     sentry_dsn: Optional[str] = None
     
+    # Celery Configuration
+    celery_broker_url: str = "amqp://guest:guest@rabbitmq:5672//"
+    celery_result_backend: str = "redis://redis:6379/0"
+
     # AWS SES Configuration
     aws_region: str = "us-east-1"
     aws_access_key_id: Optional[str] = None

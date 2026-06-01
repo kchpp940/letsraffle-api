@@ -15,7 +15,6 @@ from app.core.exceptions import (
     DrawServiceException,
     InsufficientParticipantsError,
     DrawAlreadyCompletedError,
-    DrawAlreadyInProgressError,
     DrawNotFoundError
 )
 
@@ -40,31 +39,32 @@ class DrawService:
         
     def execute_draw(self, draw_id: int) -> List[DrawResult]:
         """
-        Execute the draw and return results.
+        Execute the draw and return results
         
-        Idempotent: if results already exist, return existing results instead of re-running.
+        Args:
+            draw_id: ID of the draw to execute
+            
+        Returns:
+            List of created DrawResult objects
+            
+        Raises:
+            DrawNotFoundError: If draw is not found
+            InsufficientParticipantsError: If less than 3 participants
+            DrawAlreadyCompletedError: If draw is already completed
         """
         draw = self._get_draw(draw_id)
         self._validate_draw_status(draw)
-
-        existing_results = self.db.query(DrawResult).filter(DrawResult.draw_id == draw_id).all()
-        if existing_results:
-            logger.info(
-                f"Draw results already exist, returning existing results: "
-                f"draw_id={draw_id}, count={len(existing_results)}"
-            )
-            return existing_results
-
         participants = self._get_participants(draw_id)
         self._validate_participant_count(participants, draw_id)
         matches = self._generate_matches(participants)
         draw_results = self._create_draw_results(draw_id, matches)
-
+        self._update_draw_status(draw, DrawStatus.COMPLETED)
+        
         logger.info(
             f"Draw executed successfully: draw_id={draw_id}, "
             f"participants={len(participants)}, matches={len(draw_results)}"
         )
-
+        
         return draw_results
     
     def _get_draw(self, draw_id: int) -> Draw:
@@ -80,11 +80,6 @@ class DrawService:
         if draw.status == DrawStatus.COMPLETED.value:
             logger.error(f"Draw already completed: draw_id={draw.id}")
             raise DrawAlreadyCompletedError(f"Draw {draw.id} is already completed")
-        if draw.status != DrawStatus.IN_PROGRESS.value:
-            logger.error(f"Draw not in processable state: draw_id={draw.id}, status={draw.status}")
-            raise DrawAlreadyInProgressError(
-                f"Draw {draw.id} is in '{draw.status}' status, expected 'in_progress'"
-            )
     
     def _get_participants(self, draw_id: int) -> List[Participant]:
         return self.db.query(Participant).filter(Participant.draw_id == draw_id).all()

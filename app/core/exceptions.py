@@ -13,11 +13,6 @@ class DrawAlreadyCompletedError(DrawServiceException):
     pass
 
 
-class DrawAlreadyInProgressError(DrawServiceException):
-    """Raised when attempting to execute a draw that is already in progress"""
-    pass
-
-
 class DrawNotFoundError(DrawServiceException):
     """Raised when a draw is not found"""
     pass

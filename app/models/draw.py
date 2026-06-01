@@ -4,7 +4,6 @@ from enum import Enum
 from app.models.base import BaseModel
 from sqlalchemy.orm import relationship
 from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Boolean, UniqueConstraint
-from sqlalchemy.sql import func
 
 
 class DrawType(str, Enum):
@@ -69,7 +68,6 @@ class Participant(BaseModel):
     email = Column(String(255), nullable=False)
     address = Column(String(500), nullable=True)
     phone = Column(String(50), nullable=True)
-    email_sent_at = Column(DateTime(timezone=True), nullable=True)
 
     draw = relationship("Draw", back_populates="participants")
 

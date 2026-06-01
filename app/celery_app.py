@@ -1,20 +1,14 @@
-import os
 from celery import Celery
 from celery.schedules import crontab
 
-ENV = os.getenv('ENV', 'development')
-
-CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'amqp://guest:guest@rabbitmq:5672//')
-CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', 'redis://redis:6379/0')
+from app.config import settings
 
 app = Celery('santas_draw')
 
 app.conf.update(
     # Broker (RabbitMQ)
-    broker_url=CELERY_BROKER_URL,
-
-    # Result backend (Redis)
-    result_backend=CELERY_RESULT_BACKEND,
+    broker_url=settings.celery_broker_url,
+    result_backend=settings.celery_result_backend,
     result_expires=3600,
 
     # Serialization
