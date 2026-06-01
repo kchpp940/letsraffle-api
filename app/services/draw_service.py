@@ -10,15 +10,17 @@ from typing import List, Dict, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
-from app.models.draw import Draw, Participant, DrawResult, DrawStatus
+from app.models.draw import Draw, Participant, DrawResult, DrawStatus, DrawType
 from app.core.exceptions import (
     DrawServiceException,
     InsufficientParticipantsError,
     DrawAlreadyCompletedError,
     DrawNotFoundError,
-    DuplicateEmailError
+    InviteCodeGenerationError,
+    ParticipantConstraintError,
+    DatabaseConstraintError
 )
-from app.utils.email_utils import normalize_email
+from app.utils.link_generator import generate_invite_code
 
 
 logger = logging.getLogger(__name__)
@@ -38,7 +40,149 @@ class DrawService:
     
     def __init__(self, db: Session):
         self.db = db
+    
+    def create_dynamic_draw(
+        self,
+        creator_id: int,
+        require_address: bool,
+        require_phone: bool,
+        language: str,
+        draw_date,
+        organizer_first_name: str,
+        organizer_last_name: str,
+        organizer_email: str,
+        organizer_address: Optional[str],
+        organizer_phone: Optional[str],
+        max_invite_code_retries: int = 10
+    ) -> Draw:
+        """
+        Create a dynamic draw with reliable invite code generation.
         
+        Handles invite code uniqueness through database constraint conflicts with automatic retries.
+        
+        Args:
+            creator_id: ID of the user creating the draw
+            require_address: Whether address is required for participants
+            require_phone: Whether phone number is required for participants
+            language: Language code (TR or EN)
+            draw_date: Scheduled draw date (can be None for manual execution
+            organizer_first_name: First name of the organizer
+            organizer_last_name: Last name of the organizer
+            organizer_email: Email of the organizer
+            organizer_address: Address of the organizer
+            organizer_phone: Phone number of the organizer
+            max_invite_code_retries: Maximum number of retries for invite code generation
+            
+        Returns:
+            Created Draw object
+            
+        Raises:
+            InviteCodeGenerationError: If unable to generate unique invite code
+        """
+        new_draw = None
+        organizer_participant = None
+        
+        for attempt in range(max_invite_code_retries):
+            try:
+                invite_code = generate_invite_code()
+                
+                new_draw = Draw(
+                    creator_id=creator_id,
+                    draw_type=DrawType.DYNAMIC.value,
+                    status=DrawStatus.ACTIVE.value,
+                    require_address=require_address,
+                    require_phone=require_phone,
+                    draw_date=draw_date,
+                    invite_code=invite_code,
+                    language=language
+                )
+                self.db.add(new_draw)
+                self.db.flush()
+                
+                organizer_participant = Participant(
+                    draw_id=new_draw.id,
+                    first_name=organizer_first_name,
+                    last_name=organizer_last_name,
+                    email=organizer_email,
+                    address=organizer_address,
+                    phone=organizer_phone
+                )
+                self.db.add(organizer_participant)
+                self.db.commit()
+                self.db.refresh(new_draw)
+                
+                logger.info(
+                    f"Dynamic draw created: draw_id={new_draw.id}, "
+                    f"creator_id={creator_id}, invite_code={invite_code}"
+                )
+                
+                return new_draw
+                
+            except IntegrityError as e:
+                self.db.rollback()
+                
+                if new_draw is not None and new_draw in self.db:
+                    self.db.expunge(new_draw)
+                if organizer_participant is not None and organizer_participant in self.db:
+                    self.db.expunge(organizer_participant)
+                new_draw = None
+                organizer_participant = None
+                
+                error_str = str(e).lower()
+                orig_error = str(getattr(e, 'orig', '')).lower()
+                full_error = f"{error_str} {orig_error}"
+                
+                is_invite_code_conflict = (
+                    'draws_invite_code_key' in full_error or
+                    'idx_draws_invite_code' in full_error or
+                    ('draws' in full_error and 'invite_code' in full_error)
+                )
+                
+                is_participant_conflict = (
+                    'participants_' in full_error and (
+                        '_key"' in full_error or
+                        '_key\'' in full_error or
+                        'pkey' in full_error
+                    )
+                )
+                
+                if is_invite_code_conflict:
+                    logger.warning(
+                        f"Invite code collision detected (attempt {attempt + 1}/{max_invite_code_retries}): "
+                        f"retrying..."
+                    )
+                    continue
+                elif is_participant_conflict:
+                    logger.error(f"Participant constraint violation: {e}")
+                    raise ParticipantConstraintError(
+                        "Participant information conflicts with existing records"
+                    ) from e
+                else:
+                    logger.error(f"Database constraint violation: {e}")
+                    raise DatabaseConstraintError(
+                        "Database operation failed due to constraint violation"
+                    ) from e
+                    
+            except Exception as e:
+                self.db.rollback()
+                
+                if new_draw and new_draw in self.db:
+                    self.db.expunge(new_draw)
+                if organizer_participant and organizer_participant in self.db:
+                    self.db.expunge(organizer_participant)
+                
+                logger.error(f"Unexpected error creating dynamic draw: {e}")
+                raise DrawServiceException(
+                    f"Failed to create dynamic draw: {str(e)}"
+                ) from e
+        
+        logger.error(
+            f"Failed to generate unique invite code after {max_invite_code_retries} retries"
+        )
+        raise InviteCodeGenerationError(
+            f"Failed to generate unique invite code after {max_invite_code_retries} attempts"
+        )
+    
     def execute_draw(self, draw_id: int) -> List[DrawResult]:
         """
         Execute the draw and return results
@@ -53,13 +197,11 @@ class DrawService:
             DrawNotFoundError: If draw is not found
             InsufficientParticipantsError: If less than 3 participants
             DrawAlreadyCompletedError: If draw is already completed
-            DuplicateEmailError: If duplicate emails are found
         """
         draw = self._get_draw(draw_id)
         self._validate_draw_status(draw)
         participants = self._get_participants(draw_id)
         self._validate_participant_count(participants, draw_id)
-        self._validate_no_duplicate_emails(participants, draw_id)
         matches = self._generate_matches(participants)
         draw_results = self._create_draw_results(draw_id, matches)
         self._update_draw_status(draw, DrawStatus.COMPLETED)
@@ -94,65 +236,6 @@ class DrawService:
             raise InsufficientParticipantsError(
                 f"Draw requires at least 3 participants, got {len(participants)}"
             )
-    
-    def _validate_no_duplicate_emails(self, participants: List[Participant], draw_id: int) -> None:
-        seen_emails = set()
-        for participant in participants:
-            normalized = participant.normalized_email or normalize_email(participant.email)
-            if normalized in seen_emails:
-                logger.error(
-                    f"Duplicate email found: draw_id={draw_id}, "
-                    f"email={participant.email}, normalized={normalized}"
-                )
-                raise DuplicateEmailError(participant.email)
-            seen_emails.add(normalized)
-    
-    def validate_participant_emails(self, emails: List[str]) -> None:
-        """
-        Validate that a list of participant emails has no duplicates.
-        
-        Args:
-            emails: List of email addresses to validate
-            
-        Raises:
-            DuplicateEmailError: If duplicate emails are found
-        """
-        seen_emails = set()
-        for email in emails:
-            normalized_email = normalize_email(email)
-            if normalized_email in seen_emails:
-                logger.error(f"Duplicate email found in participant list: {email}")
-                raise DuplicateEmailError(email)
-            seen_emails.add(normalized_email)
-    
-    def check_email_not_in_draw(self, draw_id: int, email: str) -> None:
-        """
-        Check that an email is not already registered in a draw.
-        Uses the normalized_email column for efficient database-level lookup.
-        
-        Args:
-            draw_id: ID of the draw to check
-            email: Email address to check
-            
-        Raises:
-            DuplicateEmailError: If the email is already registered
-        """
-        normalized_email = normalize_email(email)
-        existing = (
-            self.db.query(Participant)
-            .filter(
-                Participant.draw_id == draw_id,
-                Participant.normalized_email == normalized_email
-            )
-            .first()
-        )
-        
-        if existing:
-            logger.error(
-                f"Duplicate email found: draw_id={draw_id}, "
-                f"email={email}, normalized={normalized_email}"
-            )
-            raise DuplicateEmailError(email)
     
     def _generate_matches(self, participants: List[Participant]) -> List[Dict[str, int]]:
         """Generate matches using derangement algorithm (no self-assignments)"""

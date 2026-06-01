@@ -3,26 +3,20 @@ Invite code generator utility for creating unique, fun invite codes
 """
 
 import random
-from sqlalchemy.orm import Session
 
 
-def generate_invite_code(db: Session, max_retries: int = 5) -> str:
+def generate_invite_code() -> str:
     """
     Generate a fun, memorable invite code using word combinations.
     Format: adjective-noun-number (e.g., jolly-reindeer-742)
     
-    Args:
-        db: Database session
-        max_retries: Maximum number of retries if collision occurs
-        
+    Note: This function only generates the code without checking for uniqueness.
+    Uniqueness should be enforced by database unique constraints and handled
+    with retry logic at the service layer.
+    
     Returns:
-        Unique invite code string
-        
-    Raises:
-        RuntimeError: If unable to generate unique code after max_retries
+        Invite code string
     """
-    from app.models.draw import Draw
-
     adjectives = [
         "jolly", "merry", "festive", "bright", "shiny", "sparkly",
         "cheerful", "happy", "cozy", "magical", "snowy", "frosty",
@@ -35,16 +29,26 @@ def generate_invite_code(db: Session, max_retries: int = 5) -> str:
         "snowflake", "gingerbread", "stocking", "ornament", "mistletoe", "carol"
     ]
 
-    for attempt in range(max_retries):
-        adj = random.choice(adjectives)
-        noun = random.choice(nouns)
-        num = random.randint(100, 999)
+    adj = random.choice(adjectives)
+    noun = random.choice(nouns)
+    num = random.randint(100, 999)
 
-        invite_code = f"{adj}-{noun}-{num}"
+    return f"{adj}-{noun}-{num}"
 
-        existing = db.query(Draw).filter(Draw.invite_code == invite_code).first()
 
-        if not existing:
-            return invite_code
+def build_invite_link(invite_code: str) -> str:
+    """
+    Build a full invite URL from an invite code.
+    
+    Uses the FRONTEND_URL setting to construct the link that participants
+    can open in a browser to join the draw.
+    
+    Args:
+        invite_code: The unique invite code string persisted in the database
+        
+    Returns:
+        Full invite URL string (e.g. https://example.com/join/jolly-reindeer-742)
+    """
+    from app.config.settings import settings
 
-    raise RuntimeError(f"Failed to generate unique invite code after {max_retries} attempts")
+    return f"{settings.frontend_url}/join/{invite_code}"

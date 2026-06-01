@@ -18,8 +18,7 @@ from app.core.exceptions import (
     DrawServiceException,
     InsufficientParticipantsError,
     DrawAlreadyCompletedError,
-    DrawNotFoundError,
-    DuplicateEmailError
+    DrawNotFoundError
 )
 
 logger = logging.getLogger(__name__)
@@ -158,9 +157,6 @@ def process_draw(self, draw_id: int) -> Dict[str, Any]:
         
     except DrawAlreadyCompletedError as e:
         return _handle_error(db, draw_id, "already_completed", str(e), logger.warning)
-
-    except DuplicateEmailError as e:
-        return _handle_error(db, draw_id, "duplicate_email", str(e), logger.warning)
         
     except DrawServiceException as e:
         return _handle_error(db, draw_id, "service_error", str(e), logger.error)

@@ -3,8 +3,7 @@ import datetime
 from enum import Enum
 from app.models.base import BaseModel
 from sqlalchemy.orm import relationship
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Boolean, UniqueConstraint, event
-from app.utils.email_utils import normalize_email
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, Boolean, UniqueConstraint
 
 
 class DrawType(str, Enum):
@@ -61,16 +60,12 @@ class Participant(BaseModel):
     """Participant model representing a person in a draw."""
 
     __tablename__ = "participants"
-    __table_args__ = (
-        UniqueConstraint('draw_id', 'normalized_email', name='uq_draw_normalized_email'),
-    )
 
     id = Column(Integer, primary_key=True, index=True)
     draw_id = Column(Integer, ForeignKey("draws.id", ondelete="CASCADE"), nullable=False, index=True)
     first_name = Column(String(100), nullable=False)
     last_name = Column(String(100), nullable=False)
     email = Column(String(255), nullable=False)
-    normalized_email = Column(String(255), nullable=False)
     address = Column(String(500), nullable=True)
     phone = Column(String(50), nullable=True)
 
@@ -78,13 +73,6 @@ class Participant(BaseModel):
 
     def __repr__(self):
         return f"<Participant(id={self.id}, name={self.first_name} {self.last_name}, draw_id={self.draw_id})>"
-
-
-@event.listens_for(Participant, 'before_insert')
-@event.listens_for(Participant, 'before_update')
-def _set_normalized_email(mapper, connection, target):
-    if target.email and not target.normalized_email:
-        target.normalized_email = normalize_email(target.email)
 
 
 class DrawResult(BaseModel):

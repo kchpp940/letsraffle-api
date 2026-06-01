@@ -68,13 +68,10 @@ def mock_celery_tasks(monkeypatch):
         return None
     
     # Mock the process_draw task
-    try:
-        monkeypatch.setattr(
-            'app.tasks.draw.process_draw.delay',
-            mock_delay
-        )
-    except (AttributeError, ImportError):
-        pass
+    monkeypatch.setattr(
+        'app.tasks.draw.process_draw.delay',
+        mock_delay
+    )
 
 
 @pytest.fixture(scope="function")

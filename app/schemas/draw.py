@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import List, Optional
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator, ConfigDict
 from app.utils.draw_date import normalize_and_validate_draw_date
-from app.utils.email_utils import normalize_email
 
 
 # Manual Draw Schemas
@@ -16,11 +15,6 @@ class ManualDrawParticipant(BaseModel):
     email: EmailStr
     address: Optional[str] = Field(None, max_length=500)
     phone: Optional[str] = Field(None, max_length=50)
-
-    @field_validator('email')
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        return normalize_email(v)
 
 
 class ManualDrawCreate(BaseModel):
@@ -87,11 +81,6 @@ class DynamicDrawParticipant(BaseModel):
     address: Optional[str] = Field(None, max_length=500)
     phone: Optional[str] = Field(None, max_length=50)
 
-    @field_validator('email')
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        return normalize_email(v)
-
 
 class DynamicDrawCreate(BaseModel):
     """Schema for creating a dynamic draw with camelCase support"""
@@ -153,6 +142,7 @@ class DynamicDrawResponse(BaseModel):
     message: str
     draw_id: int = Field(..., alias="drawId")
     invite_code: str = Field(..., alias="inviteCode")
+    invite_link: str = Field(..., alias="inviteLink")
 
 
 class ParticipantJoinRequest(BaseModel):
@@ -164,11 +154,6 @@ class ParticipantJoinRequest(BaseModel):
     email: EmailStr
     address: Optional[str] = Field(None, max_length=500)
     phone: Optional[str] = Field(None, max_length=50)
-
-    @field_validator('email')
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        return normalize_email(v)
 
 
 class DrawPublicInfo(BaseModel):

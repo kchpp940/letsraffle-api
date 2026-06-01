@@ -12,22 +12,9 @@ from app.core.exceptions import (
     DrawServiceException,
     InsufficientParticipantsError,
     DrawAlreadyCompletedError,
-    DrawNotFoundError,
-    DuplicateEmailError
+    DrawNotFoundError
 )
 from app.models.draw import Draw, Participant, DrawResult, DrawStatus, DrawType
-from app.utils.email_utils import normalize_email
-
-
-def _make_participant(draw_id, first_name, last_name, email, **kwargs):
-    return Participant(
-        draw_id=draw_id,
-        first_name=first_name,
-        last_name=last_name,
-        email=email,
-        normalized_email=normalize_email(email),
-        **kwargs
-    )
 
 
 class TestDrawService:
@@ -43,10 +30,15 @@ class TestDrawService:
         test_db.flush()
         
         participants = [
-            _make_participant(draw.id, f"Person{i}", "Test", f"person{i}@test.com")
-            for i in range(1, 4)
+            Participant(
+                draw_id=draw.id,
+                first_name=f"Person{i}",
+                last_name="Test",
+                email=f"person{i}@test.com"
+            )
+            for i in range(1, 4)  # 3 participants
         ]
-        test_db.add_all(participants)
+        test_db.bulk_save_objects(participants)
         test_db.commit()
         
         service = DrawService(test_db)
@@ -555,136 +547,4 @@ class TestDrawServiceIntegration:
             assert result.draw_id == draw.id
         test_db.refresh(draw)
         assert draw.status == DrawStatus.COMPLETED.value
-
-
-class TestDrawServiceEmailValidation:
-    """Tests for email normalization and duplicate detection in DrawService"""
-    
-    def test_validate_participant_emails_with_duplicates(self, test_db: Session):
-        """Test validate_participant_emails detects duplicates"""
-        service = DrawService(test_db)
-        
-        with pytest.raises(DuplicateEmailError) as exc_info:
-            service.validate_participant_emails([
-                "alice@example.com",
-                "bob@example.com",
-                "ALICE@example.com"
-            ])
-        
-        assert "alice@example.com" in str(exc_info.value).lower()
-    
-    def test_validate_participant_emails_with_unique(self, test_db: Session):
-        """Test validate_participant_emails passes with unique emails"""
-        service = DrawService(test_db)
-        
-        service.validate_participant_emails([
-            "alice@example.com",
-            "bob@example.com",
-            "carol@example.com"
-        ])
-    
-    def test_check_email_not_in_draw_with_duplicate(self, test_db: Session):
-        """Test check_email_not_in_draw detects existing email"""
-        draw = Draw(
-            status=DrawStatus.ACTIVE.value,
-            draw_type=DrawType.DYNAMIC.value
-        )
-        test_db.add(draw)
-        test_db.flush()
-        
-        participant = _make_participant(draw.id, "Alice", "Smith", "alice@example.com")
-        test_db.add(participant)
-        test_db.commit()
-        
-        service = DrawService(test_db)
-        
-        with pytest.raises(DuplicateEmailError) as exc_info:
-            service.check_email_not_in_draw(draw.id, "ALICE@EXAMPLE.COM  ")
-        
-        assert "alice@example.com" in str(exc_info.value).lower()
-    
-    def test_check_email_not_in_draw_with_new_email(self, test_db: Session):
-        """Test check_email_not_in_draw passes with new email"""
-        draw = Draw(
-            status=DrawStatus.ACTIVE.value,
-            draw_type=DrawType.DYNAMIC.value
-        )
-        test_db.add(draw)
-        test_db.flush()
-        
-        participant = _make_participant(draw.id, "Alice", "Smith", "alice@example.com")
-        test_db.add(participant)
-        test_db.commit()
-        
-        service = DrawService(test_db)
-        
-        service.check_email_not_in_draw(draw.id, "bob@example.com")
-    
-    def test_unique_constraint_prevents_duplicate_normalized_email(self, test_db: Session):
-        """Test that database unique constraint on (draw_id, normalized_email) prevents duplicates"""
-        from sqlalchemy.exc import IntegrityError
-        
-        draw = Draw(
-            status=DrawStatus.ACTIVE.value,
-            draw_type=DrawType.DYNAMIC.value
-        )
-        test_db.add(draw)
-        test_db.flush()
-        
-        p1 = _make_participant(draw.id, "Alice", "Smith", "alice@example.com")
-        test_db.add(p1)
-        test_db.commit()
-        
-        p2 = Participant(
-            draw_id=draw.id,
-            first_name="Alice2",
-            last_name="Smith2",
-            email="ALICE@EXAMPLE.COM",
-            normalized_email=normalize_email("ALICE@EXAMPLE.COM")
-        )
-        test_db.add(p2)
-        
-        with pytest.raises(IntegrityError) as exc_info:
-            test_db.flush()
-        
-        error_msg = str(exc_info.value).lower()
-        assert "unique constraint" in error_msg or "uq_draw_normalized_email" in error_msg
-    
-    def test_execute_draw_validates_duplicates_before_execution(self, test_db: Session):
-        """Test that execute_draw checks for duplicate emails via service validation"""
-        draw = Draw(
-            status=DrawStatus.ACTIVE.value,
-            draw_type=DrawType.MANUAL.value
-        )
-        test_db.add(draw)
-        test_db.flush()
-        
-        participants = [
-            _make_participant(draw.id, "Alice", "Smith", "alice@example.com"),
-            _make_participant(draw.id, "Bob", "Jones", "bob@example.com"),
-            _make_participant(draw.id, "Carol", "White", "carol@example.com"),
-        ]
-        test_db.add_all(participants)
-        test_db.commit()
-        
-        service = DrawService(test_db)
-        service._validate_no_duplicate_emails(participants, draw.id)
-    
-    def test_validate_no_duplicate_emails_with_unique_emails(self, test_db: Session):
-        """Test that unique emails pass validation"""
-        draw = Draw(
-            status=DrawStatus.ACTIVE.value,
-            draw_type=DrawType.MANUAL.value
-        )
-        test_db.add(draw)
-        test_db.flush()
-        
-        participants = [
-            _make_participant(draw.id, "Alice", "Smith", "alice@example.com"),
-            _make_participant(draw.id, "Bob", "Jones", "bob@example.com"),
-            _make_participant(draw.id, "Carol", "White", "carol@example.com"),
-        ]
-        
-        service = DrawService(test_db)
-        service._validate_no_duplicate_emails(participants, draw.id)
 
