@@ -592,7 +592,7 @@ async def execute_draw(
     Manually trigger draw execution (organizer only).
     
     - **Authentication Required:** Only the organizer can execute
-    - Cannot execute if draw is already completed
+    - Cannot execute if draw is already completed or in progress
     - Minimum 3 participants required
     - Triggers the draw process asynchronously
     
@@ -607,9 +607,11 @@ async def execute_draw(
     Raises:
     - HTTPException 404: If draw not found
     - HTTPException 403: If user is not the organizer
-    - HTTPException 400: If draw is completed or insufficient participants
+    - HTTPException 400: If draw is completed
+    - HTTPException 409: If draw is already in progress
+    - HTTPException 400: If insufficient participants
     """
-    draw = db.query(Draw).filter(Draw.id == draw_id).first()
+    draw = db.query(Draw).filter(Draw.id == draw_id).with_for_update().first()
     
     if not draw:
         raise HTTPException(
@@ -627,6 +629,12 @@ async def execute_draw(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Draw is already completed"
+        )
+
+    if draw.status == DrawStatus.IN_PROGRESS.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Draw is already in progress"
         )
     
     participant_count = db.query(Participant).filter(

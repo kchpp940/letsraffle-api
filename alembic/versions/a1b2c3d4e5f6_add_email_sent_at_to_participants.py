@@ -1,4 +1,4 @@
-"""add password_version to users
+"""add_email_sent_at_to_participants
 
 Revision ID: a1b2c3d4e5f6
 Revises: 1060878feeb5
@@ -16,8 +16,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column('users', sa.Column('password_version', sa.Integer(), nullable=False, server_default='0'))
+    op.add_column('participants', sa.Column('email_sent_at', sa.DateTime(timezone=True), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column('users', 'password_version')
+    op.drop_column('participants', 'email_sent_at')
